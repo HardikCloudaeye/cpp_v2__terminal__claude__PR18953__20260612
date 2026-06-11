@@ -6,24 +6,24 @@
 #include "TerminalPage.h"
 
 #include <LibraryResources.h>
-#include <Utils.h>
 #include <TerminalCore/ControlKeyStates.hpp>
+#include <Utils.h>
 
-#include "App.h"
-#include "DebugTapConnection.h"
-#include "MarkdownPaneContent.h"
-#include "Remoting.h"
-#include "ScratchpadContent.h"
-#include "SettingsPaneContent.h"
-#include "SnippetsPaneContent.h"
-#include "TabRowControl.h"
-#include "../../types/inc/ColorFix.hpp"
 #include "../../types/inc/utils.hpp"
+#include "App.h"
+#include "ColorHelper.h"
+#include "DebugTapConnection.h"
+#include "SettingsPaneContent.h"
+#include "ScratchpadContent.h"
+#include "SnippetsPaneContent.h"
+#include "MarkdownPaneContent.h"
+#include "TabRowControl.h"
+#include "Remoting.h"
 
-#include "LaunchPositionRequest.g.cpp"
+#include "TerminalPage.g.cpp"
 #include "RenameWindowRequestedArgs.g.cpp"
 #include "RequestMoveContentArgs.g.cpp"
-#include "TerminalPage.g.cpp"
+#include "LaunchPositionRequest.g.cpp"
 
 using namespace winrt;
 using namespace winrt::Microsoft::Management::Deployment;
@@ -59,8 +59,8 @@ namespace winrt
 namespace winrt::TerminalApp::implementation
 {
     TerminalPage::TerminalPage(TerminalApp::WindowProperties properties, const TerminalApp::ContentManager& manager) :
-        _tabs{ winrt::single_threaded_observable_vector<TerminalApp::Tab>() },
-        _mruTabs{ winrt::single_threaded_observable_vector<TerminalApp::Tab>() },
+        _tabs{ winrt::single_threaded_observable_vector<TerminalApp::TabBase>() },
+        _mruTabs{ winrt::single_threaded_observable_vector<TerminalApp::TabBase>() },
         _manager{ manager },
         _hostingHwnd{},
         _WindowProperties{ std::move(properties) }
@@ -84,9 +84,9 @@ namespace winrt::TerminalApp::implementation
             // GH#13211 - if we haven't yet set the owning hwnd, reparent all the controls now.
             for (const auto& tab : _tabs)
             {
-                if (auto tabImpl{ _GetTabImpl(tab) })
+                if (auto terminalTab{ _GetTerminalTabImpl(tab) })
                 {
-                    tabImpl->GetRootPane()->WalkTree([&](auto&& pane) {
+                    terminalTab->GetRootPane()->WalkTree([&](auto&& pane) {
                         if (const auto& term{ pane->GetTerminalControl() })
                         {
                             term.OwningHwnd(reinterpret_cast<uint64_t>(hwnd));
@@ -237,14 +237,6 @@ namespace winrt::TerminalApp::implementation
         _newTabButton.Click([weakThis{ get_weak() }](auto&&, auto&&) {
             if (auto page{ weakThis.get() })
             {
-                TraceLoggingWrite(
-                    g_hTerminalAppProvider,
-                    "NewTabMenuDefaultButtonClicked",
-                    TraceLoggingDescription("Event emitted when the default button from the new tab split button is invoked"),
-                    TraceLoggingValue(page->NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-                    TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-                    TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
-
                 page->_OpenNewTerminalViaDropdown(NewTerminalArgs());
             }
         });
@@ -566,9 +558,9 @@ namespace winrt::TerminalApp::implementation
         // GH#6586: now that we're done processing all startup commands,
         // focus the active control. This will work as expected for both
         // commandline invocations and for `wt` action invocations.
-        if (const auto& tabImpl{ _GetFocusedTabImpl() })
+        if (const auto& terminalTab{ _GetFocusedTabImpl() })
         {
-            if (const auto& content{ tabImpl->GetActiveContent() })
+            if (const auto& content{ terminalTab->GetActiveContent() })
             {
                 content.Focus(FocusState::Programmatic);
             }
@@ -842,36 +834,14 @@ namespace winrt::TerminalApp::implementation
         // Since the previous focus location might be discarded in the background,
         // e.g., the command palette will be dismissed by the menu,
         // and then closing the fly-out will move the focus to wrong location.
-        newTabFlyout.Opening([weakThis{ get_weak() }](auto&&, auto&&) {
-            if (auto page{ weakThis.get() })
-            {
-                page->_FocusCurrentTab(true);
-
-                TraceLoggingWrite(
-                    g_hTerminalAppProvider,
-                    "NewTabMenuOpened",
-                    TraceLoggingDescription("Event emitted when the new tab menu is opened"),
-                    TraceLoggingValue(page->NumberOfTabs(), "TabCount", "The Count of tabs currently opened in this window"),
-                    TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-                    TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
-            }
+        newTabFlyout.Opening([this](auto&&, auto&&) {
+            _FocusCurrentTab(true);
         });
         // Necessary for fly-out sub items to get focus on a tab before collapsing. Related to #15049
-        newTabFlyout.Closing([weakThis{ get_weak() }](auto&&, auto&&) {
-            if (auto page{ weakThis.get() })
+        newTabFlyout.Closing([this](auto&&, auto&&) {
+            if (!_commandPaletteIs(Visibility::Visible))
             {
-                if (!page->_commandPaletteIs(Visibility::Visible))
-                {
-                    page->_FocusCurrentTab(true);
-                }
-
-                TraceLoggingWrite(
-                    g_hTerminalAppProvider,
-                    "NewTabMenuClosed",
-                    TraceLoggingDescription("Event emitted when the new tab menu is closed"),
-                    TraceLoggingValue(page->NumberOfTabs(), "TabCount", "The Count of tabs currently opened in this window"),
-                    TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-                    TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
+                _FocusCurrentTab(true);
             }
         });
         _newTabButton.Flyout(newTabFlyout);
@@ -1077,15 +1047,6 @@ namespace winrt::TerminalApp::implementation
         profileMenuItem.Click([profileIndex, weakThis{ get_weak() }](auto&&, auto&&) {
             if (auto page{ weakThis.get() })
             {
-                TraceLoggingWrite(
-                    g_hTerminalAppProvider,
-                    "NewTabMenuItemClicked",
-                    TraceLoggingDescription("Event emitted when an item from the new tab menu is invoked"),
-                    TraceLoggingValue(page->NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-                    TraceLoggingValue("Profile", "ItemType", "The type of item that was clicked in the new tab menu"),
-                    TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-                    TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
-
                 NewTerminalArgs newTerminalArgs{ profileIndex };
                 page->_OpenNewTerminalViaDropdown(newTerminalArgs);
             }
@@ -1132,15 +1093,6 @@ namespace winrt::TerminalApp::implementation
         actionMenuItem.Click([action, weakThis{ get_weak() }](auto&&, auto&&) {
             if (auto page{ weakThis.get() })
             {
-                TraceLoggingWrite(
-                    g_hTerminalAppProvider,
-                    "NewTabMenuItemClicked",
-                    TraceLoggingDescription("Event emitted when an item from the new tab menu is invoked"),
-                    TraceLoggingValue(page->NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-                    TraceLoggingValue("Action", "ItemType", "The type of item that was clicked in the new tab menu"),
-                    TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-                    TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
-
                 page->_actionDispatch->DoAction(action.ActionAndArgs());
             }
         });
@@ -1202,7 +1154,6 @@ namespace winrt::TerminalApp::implementation
 
         const auto dispatchToElevatedWindow = ctrlPressed && !IsRunningElevated();
 
-        auto sessionType = "";
         if ((shiftPressed || dispatchToElevatedWindow) && !debugTap)
         {
             // Manually fill in the evaluated profile.
@@ -1220,12 +1171,10 @@ namespace winrt::TerminalApp::implementation
             if (dispatchToElevatedWindow)
             {
                 _OpenElevatedWT(newTerminalArgs);
-                sessionType = "ElevatedWindow";
             }
             else
             {
                 _OpenNewWindow(newTerminalArgs);
-                sessionType = "Window";
             }
         }
         else
@@ -1244,23 +1193,12 @@ namespace winrt::TerminalApp::implementation
                                  SplitDirection::Automatic,
                                  0.5f,
                                  newPane);
-                sessionType = "Pane";
             }
             else
             {
                 _CreateNewTabFromPane(newPane);
-                sessionType = "Tab";
             }
         }
-
-        TraceLoggingWrite(
-            g_hTerminalAppProvider,
-            "NewTabMenuCreatedNewTerminalSession",
-            TraceLoggingDescription("Event emitted when a new terminal was created via the new tab menu"),
-            TraceLoggingValue(NumberOfTabs(), "NewTabCount", "The count of tabs currently opened in this window"),
-            TraceLoggingValue(sessionType, "SessionType", "The type of session that was created"),
-            TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-            TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
     }
 
     std::wstring TerminalPage::_evaluatePathForCwd(const std::wstring_view path)
@@ -1467,30 +1405,6 @@ namespace winrt::TerminalApp::implementation
         {
             target = SettingsTarget::DefaultsFile;
         }
-
-        const auto targetAsString = [&target]() {
-            switch (target)
-            {
-            case SettingsTarget::SettingsFile:
-                return "SettingsFile";
-            case SettingsTarget::DefaultsFile:
-                return "DefaultsFile";
-            case SettingsTarget::SettingsUI:
-            default:
-                return "UI";
-            }
-        }();
-
-        TraceLoggingWrite(
-            g_hTerminalAppProvider,
-            "NewTabMenuItemClicked",
-            TraceLoggingDescription("Event emitted when an item from the new tab menu is invoked"),
-            TraceLoggingValue(NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-            TraceLoggingValue("Settings", "ItemType", "The type of item that was clicked in the new tab menu"),
-            TraceLoggingValue(targetAsString, "SettingsTarget", "The target settings file or UI"),
-            TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-            TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
-
         _LaunchSettings(target);
     }
 
@@ -1502,15 +1416,6 @@ namespace winrt::TerminalApp::implementation
         auto p = LoadCommandPalette();
         p.EnableCommandPaletteMode(CommandPaletteLaunchMode::Action);
         p.Visibility(Visibility::Visible);
-
-        TraceLoggingWrite(
-            g_hTerminalAppProvider,
-            "NewTabMenuItemClicked",
-            TraceLoggingDescription("Event emitted when an item from the new tab menu is invoked"),
-            TraceLoggingValue(NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-            TraceLoggingValue("CommandPalette", "ItemType", "The type of item that was clicked in the new tab menu"),
-            TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-            TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
     }
 
     // Method Description:
@@ -1523,15 +1428,6 @@ namespace winrt::TerminalApp::implementation
                                            const RoutedEventArgs&)
     {
         _ShowAboutDialog();
-
-        TraceLoggingWrite(
-            g_hTerminalAppProvider,
-            "NewTabMenuItemClicked",
-            TraceLoggingDescription("Event emitted when an item from the new tab menu is invoked"),
-            TraceLoggingValue(NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-            TraceLoggingValue("About", "ItemType", "The type of item that was clicked in the new tab menu"),
-            TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-            TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
     }
 
     // Method Description:
@@ -1755,11 +1651,13 @@ namespace winrt::TerminalApp::implementation
     //   TitleChanged event.
     // Arguments:
     // - tab: the Tab to update the title for.
-    void TerminalPage::_UpdateTitle(const Tab& tab)
+    void TerminalPage::_UpdateTitle(const TerminalTab& tab)
     {
+        auto newTabTitle = tab.Title();
+
         if (tab == _GetFocusedTab())
         {
-            TitleChanged.raise(*this, nullptr);
+            TitleChanged.raise(*this, newTabTitle);
         }
     }
 
@@ -1831,13 +1729,13 @@ namespace winrt::TerminalApp::implementation
     }
 
     // Method Description:
-    // - Connects event handlers to the Tab for events that we want to
+    // - Connects event handlers to the TerminalTab for events that we want to
     //   handle. This includes:
     //    * the TitleChanged event, for changing the text of the tab
     //    * the Color{Selected,Cleared} events to change the color of a tab.
     // Arguments:
     // - hostingTab: The Tab that's hosting this TermControl instance
-    void TerminalPage::_RegisterTabEvents(Tab& hostingTab)
+    void TerminalPage::_RegisterTabEvents(TerminalTab& hostingTab)
     {
         auto weakTab{ hostingTab.get_weak() };
         auto weakThis{ get_weak() };
@@ -1920,9 +1818,9 @@ namespace winrt::TerminalApp::implementation
     //   to the terminal when no other panes are present (GH#6219)
     bool TerminalPage::_MoveFocus(const FocusDirection& direction)
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
-            return tabImpl->NavigateFocus(direction);
+            return terminalTab->NavigateFocus(direction);
         }
         return false;
     }
@@ -1936,19 +1834,19 @@ namespace winrt::TerminalApp::implementation
     // - true if panes were swapped.
     bool TerminalPage::_SwapPane(const FocusDirection& direction)
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
             _UnZoomIfNeeded();
-            return tabImpl->SwapPane(direction);
+            return terminalTab->SwapPane(direction);
         }
         return false;
     }
 
     TermControl TerminalPage::_GetActiveControl()
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
-            return tabImpl->GetActiveTerminalControl();
+            return terminalTab->GetActiveTerminalControl();
         }
         return nullptr;
     }
@@ -2055,7 +1953,7 @@ namespace winrt::TerminalApp::implementation
 
         for (auto tab : _tabs)
         {
-            auto t = winrt::get_self<implementation::Tab>(tab);
+            auto t = winrt::get_self<implementation::TabBase>(tab);
             auto tabActions = t->BuildStartupActions(serializeBuffer ? BuildStartupKind::PersistAll : BuildStartupKind::PersistLayout);
             actions.insert(actions.end(), std::make_move_iterator(tabActions.begin()), std::make_move_iterator(tabActions.end()));
         }
@@ -2150,14 +2048,14 @@ namespace winrt::TerminalApp::implementation
     // - rowsToScroll: a number of lines to move the viewport. If not provided we will use a system default.
     void TerminalPage::_Scroll(ScrollDirection scrollDirection, const Windows::Foundation::IReference<uint32_t>& rowsToScroll)
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
             uint32_t realRowsToScroll;
             if (rowsToScroll == nullptr)
             {
                 // The magic value of WHEEL_PAGESCROLL indicates that we need to scroll the entire page
                 realRowsToScroll = _systemRowsToScroll == WHEEL_PAGESCROLL ?
-                                       tabImpl->GetActiveTerminalControl().ViewHeight() :
+                                       terminalTab->GetActiveTerminalControl().ViewHeight() :
                                        _systemRowsToScroll;
             }
             else
@@ -2166,7 +2064,7 @@ namespace winrt::TerminalApp::implementation
                 realRowsToScroll = rowsToScroll.Value();
             }
             auto scrollDelta = _ComputeScrollDelta(scrollDirection, realRowsToScroll);
-            tabImpl->Scroll(scrollDelta);
+            terminalTab->Scroll(scrollDelta);
         }
     }
 
@@ -2197,9 +2095,9 @@ namespace winrt::TerminalApp::implementation
         // specified window instead of moving it in our tab row.
         if (!windowId.empty())
         {
-            if (const auto tabImpl{ _GetFocusedTabImpl() })
+            if (const auto terminalTab{ _GetFocusedTabImpl() })
             {
-                if (const auto pane{ tabImpl->GetActivePane() })
+                if (const auto pane{ terminalTab->GetActivePane() })
                 {
                     auto startupActions = pane->BuildStartupActions(0, 1, BuildStartupKind::MovePane);
                     _DetachPaneFromWindow(pane);
@@ -2238,7 +2136,7 @@ namespace winrt::TerminalApp::implementation
         // tab before its index changes.
         if (tabIdx < _tabs.Size())
         {
-            auto targetTab = _GetTabImpl(_tabs.GetAt(tabIdx));
+            auto targetTab = _GetTerminalTabImpl(_tabs.GetAt(tabIdx));
             // if the selected tab is not a host of terminals (e.g. settings)
             // don't attempt to add a pane to it.
             if (!targetTab)
@@ -2286,12 +2184,15 @@ namespace winrt::TerminalApp::implementation
         });
     }
 
-    void TerminalPage::_DetachTabFromWindow(const winrt::com_ptr<Tab>& tab)
+    void TerminalPage::_DetachTabFromWindow(const winrt::com_ptr<TabBase>& tab)
     {
-        // Detach the root pane, which will act like the whole tab got detached.
-        if (const auto rootPane = tab->GetRootPane())
+        if (const auto terminalTab = tab.try_as<TerminalTab>())
         {
-            _DetachPaneFromWindow(rootPane);
+            // Detach the root pane, which will act like the whole tab got detached.
+            if (const auto rootPane = terminalTab->GetRootPane())
+            {
+                _DetachPaneFromWindow(rootPane);
+            }
         }
     }
 
@@ -2319,7 +2220,7 @@ namespace winrt::TerminalApp::implementation
         RequestMoveContent.raise(*this, *request);
     }
 
-    bool TerminalPage::_MoveTab(winrt::com_ptr<Tab> tab, MoveTabArgs args)
+    bool TerminalPage::_MoveTab(winrt::com_ptr<TerminalTab> tab, MoveTabArgs args)
     {
         if (!tab)
         {
@@ -2387,10 +2288,10 @@ namespace winrt::TerminalApp::implementation
     // When the tab's active pane changes, we'll want to lookup a new icon
     // for it. The Title change will be propagated upwards through the tab's
     // PropertyChanged event handler.
-    void TerminalPage::_activePaneChanged(winrt::TerminalApp::Tab sender,
+    void TerminalPage::_activePaneChanged(winrt::TerminalApp::TerminalTab sender,
                                           Windows::Foundation::IInspectable /*args*/)
     {
-        if (const auto tab{ _GetTabImpl(sender) })
+        if (const auto tab{ _GetTerminalTabImpl(sender) })
         {
             // Possibly update the icon of the tab.
             _UpdateTabIcon(*tab);
@@ -2479,7 +2380,7 @@ namespace winrt::TerminalApp::implementation
     // - splitDirection: one value from the TerminalApp::SplitDirection enum, indicating how the
     //   new pane should be split from its parent.
     // - splitSize: the size of the split
-    void TerminalPage::_SplitPane(const winrt::com_ptr<Tab>& tab,
+    void TerminalPage::_SplitPane(const winrt::com_ptr<TerminalTab>& tab,
                                   const SplitDirection splitDirection,
                                   const float splitSize,
                                   std::shared_ptr<Pane> newPane)
@@ -2560,10 +2461,10 @@ namespace winrt::TerminalApp::implementation
     // - <none>
     void TerminalPage::_ToggleSplitOrientation()
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
             _UnZoomIfNeeded();
-            tabImpl->ToggleSplitOrientation();
+            terminalTab->ToggleSplitOrientation();
         }
     }
 
@@ -2577,10 +2478,10 @@ namespace winrt::TerminalApp::implementation
     // - <none>
     void TerminalPage::_ResizePane(const ResizeDirection& direction)
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
             _UnZoomIfNeeded();
-            tabImpl->ResizePane(direction);
+            terminalTab->ResizePane(direction);
         }
     }
 
@@ -2592,23 +2493,23 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_ScrollPage(ScrollDirection scrollDirection)
     {
         // Do nothing if for some reason, there's no terminal tab in focus. We don't want to crash.
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
             if (const auto& control{ _GetActiveControl() })
             {
                 const auto termHeight = control.ViewHeight();
                 auto scrollDelta = _ComputeScrollDelta(scrollDirection, termHeight);
-                tabImpl->Scroll(scrollDelta);
+                terminalTab->Scroll(scrollDelta);
             }
         }
     }
 
     void TerminalPage::_ScrollToBufferEdge(ScrollDirection scrollDirection)
     {
-        if (const auto tabImpl{ _GetFocusedTabImpl() })
+        if (const auto terminalTab{ _GetFocusedTabImpl() })
         {
             auto scrollDelta = _ComputeScrollDelta(scrollDirection, INT_MAX);
-            tabImpl->Scroll(scrollDelta);
+            terminalTab->Scroll(scrollDelta);
         }
     }
 
@@ -2623,9 +2524,17 @@ namespace winrt::TerminalApp::implementation
     {
         if (_settings.GlobalSettings().ShowTitleInTitlebar())
         {
-            if (const auto tab{ _GetFocusedTab() })
+            auto selectedIndex = _tabView.SelectedIndex();
+            if (selectedIndex >= 0)
             {
-                return tab.Title();
+                try
+                {
+                    if (auto focusedControl{ _GetActiveControl() })
+                    {
+                        return focusedControl.Title();
+                    }
+                }
+                CATCH_LOG();
             }
         }
         return { L"Terminal" };
@@ -2712,9 +2621,9 @@ namespace winrt::TerminalApp::implementation
     {
         if (_settings && _settings.GlobalSettings().SnapToGridOnResize())
         {
-            if (const auto tabImpl{ _GetFocusedTabImpl() })
+            if (const auto terminalTab{ _GetFocusedTabImpl() })
             {
-                return tabImpl->CalcSnappedDimension(widthOrHeight, dimension);
+                return terminalTab->CalcSnappedDimension(widthOrHeight, dimension);
             }
         }
         return dimension;
@@ -3330,7 +3239,7 @@ namespace winrt::TerminalApp::implementation
     //   connection, then we'll return nullptr. Otherwise, we'll return a new
     //   Pane for this connection.
     std::shared_ptr<Pane> TerminalPage::_MakeTerminalPane(const NewTerminalArgs& newTerminalArgs,
-                                                          const winrt::TerminalApp::Tab& sourceTab,
+                                                          const winrt::TerminalApp::TabBase& sourceTab,
                                                           TerminalConnection::ITerminalConnection existingConnection)
     {
         // First things first - Check for making a pane from content ID.
@@ -3348,15 +3257,15 @@ namespace winrt::TerminalApp::implementation
         TerminalSettingsCreateResult controlSettings{ nullptr };
         Profile profile{ nullptr };
 
-        if (const auto& tabImpl{ _GetTabImpl(sourceTab) })
+        if (const auto& terminalTab{ _GetTerminalTabImpl(sourceTab) })
         {
-            profile = tabImpl->GetFocusedProfile();
+            profile = terminalTab->GetFocusedProfile();
             if (profile)
             {
                 // TODO GH#5047 If we cache the NewTerminalArgs, we no longer need to do this.
                 profile = GetClosestProfileForDuplicationOfProfile(profile);
                 controlSettings = TerminalSettings::CreateWithProfile(_settings, profile, *_bindings);
-                const auto workingDirectory = tabImpl->GetActiveTerminalControl().WorkingDirectory();
+                const auto workingDirectory = terminalTab->GetActiveTerminalControl().WorkingDirectory();
                 const auto validWorkingDirectory = !workingDirectory.empty();
                 if (validWorkingDirectory)
                 {
@@ -3420,7 +3329,7 @@ namespace winrt::TerminalApp::implementation
             auto debugContent{ winrt::make<TerminalPaneContent>(profile, _terminalSettingsCache, newControl) };
             auto debugPane = std::make_shared<Pane>(debugContent);
 
-            // Since we're doing this split directly on the pane (instead of going through Tab,
+            // Since we're doing this split directly on the pane (instead of going through TerminalTab,
             // we need to handle the panes 'active' states
 
             // Set the pane we're splitting to active (otherwise Split will not do anything)
@@ -3438,7 +3347,7 @@ namespace winrt::TerminalApp::implementation
     // NOTE: callers of _MakePane should be able to accept nullptr as a return
     // value gracefully.
     std::shared_ptr<Pane> TerminalPage::_MakePane(const INewContentArgs& contentArgs,
-                                                  const winrt::TerminalApp::Tab& sourceTab,
+                                                  const winrt::TerminalApp::TabBase& sourceTab,
                                                   TerminalConnection::ITerminalConnection existingConnection)
 
     {
@@ -3472,9 +3381,9 @@ namespace winrt::TerminalApp::implementation
             // Prevent the user from opening a bunch of snippets panes.
             //
             // Look at the focused tab, and if it already has one, then just focus it.
-            if (const auto& focusedTab{ _GetFocusedTabImpl() })
+            if (const auto& focusedTab{ _GetFocusedTab() })
             {
-                const auto rootPane{ focusedTab->GetRootPane() };
+                const auto rootPane{ focusedTab.try_as<TerminalTab>()->GetRootPane() };
                 const bool found = rootPane == nullptr ? false : rootPane->WalkTree([](const auto& p) -> bool {
                     if (const auto& snippets{ p->GetContent().try_as<SnippetsPaneContent>() })
                     {
@@ -3630,21 +3539,21 @@ namespace winrt::TerminalApp::implementation
 
         for (const auto& tab : _tabs)
         {
-            if (auto tabImpl{ _GetTabImpl(tab) })
+            if (auto terminalTab{ _GetTerminalTabImpl(tab) })
             {
                 // Let the tab know that there are new settings. It's up to each content to decide what to do with them.
-                tabImpl->UpdateSettings(_settings);
+                terminalTab->UpdateSettings(_settings);
 
                 // Update the icon of the tab for the currently focused profile in that tab.
                 // Only do this for TerminalTabs. Other types of tabs won't have multiple panes
                 // and profiles so the Title and Icon will be set once and only once on init.
-                _UpdateTabIcon(*tabImpl);
+                _UpdateTabIcon(*terminalTab);
 
                 // Force the TerminalTab to re-grab its currently active control's title.
-                tabImpl->UpdateTitle();
+                terminalTab->UpdateTitle();
             }
 
-            auto tabImpl{ winrt::get_self<Tab>(tab) };
+            auto tabImpl{ winrt::get_self<TabBase>(tab) };
             tabImpl->SetActionMap(_settings.ActionMap());
         }
 
@@ -3684,9 +3593,6 @@ namespace winrt::TerminalApp::implementation
         _updateThemeColors();
 
         _updateAllTabCloseButtons();
-
-        // The user may have changed the "show title in titlebar" setting.
-        TitleChanged.raise(*this, nullptr);
     }
 
     void TerminalPage::_updateAllTabCloseButtons()
@@ -3766,7 +3672,7 @@ namespace winrt::TerminalApp::implementation
 
         for (const auto& tab : _tabs)
         {
-            if (auto tabImpl{ _GetTabImpl(tab) })
+            if (auto tabImpl{ _GetTerminalTabImpl(tab) })
             {
                 auto tabState{ tabImpl->GetCombinedTaskbarState() };
                 // lowest priority wins
@@ -3809,11 +3715,11 @@ namespace winrt::TerminalApp::implementation
         _visible = showOrHide;
         for (const auto& tab : _tabs)
         {
-            if (auto tabImpl{ _GetTabImpl(tab) })
+            if (auto terminalTab{ _GetTerminalTabImpl(tab) })
             {
                 // Manually enumerate the panes in each tab; this will let us recycle TerminalSettings
                 // objects but only have to iterate one time.
-                tabImpl->GetRootPane()->WalkTree([&](auto&& pane) {
+                terminalTab->GetRootPane()->WalkTree([&](auto&& pane) {
                     if (auto control = pane->GetTerminalControl())
                     {
                         control.WindowVisibilityChanged(showOrHide);
@@ -3831,7 +3737,7 @@ namespace winrt::TerminalApp::implementation
     // - tab: the tab where the search box should be created
     // Return Value:
     // - <none>
-    void TerminalPage::_Find(const Tab& tab)
+    void TerminalPage::_Find(const TerminalTab& tab)
     {
         if (const auto& control{ tab.GetActiveTerminalControl() })
         {
@@ -3897,18 +3803,36 @@ namespace winrt::TerminalApp::implementation
     //                and the non-client are behind it
     // Return Value:
     // - <none>
-    void TerminalPage::_SetNewTabButtonColor(const til::color color, const til::color accentColor)
+    void TerminalPage::_SetNewTabButtonColor(const Windows::UI::Color& color, const Windows::UI::Color& accentColor)
     {
-        constexpr auto lightnessThreshold = 0.6f;
         // TODO GH#3327: Look at what to do with the tab button when we have XAML theming
-        const auto IsBrightColor = ColorFix::GetLightness(color) >= lightnessThreshold;
-        const auto isLightAccentColor = ColorFix::GetLightness(accentColor) >= lightnessThreshold;
-        const auto hoverColorAdjustment = isLightAccentColor ? -0.05f : 0.05f;
-        const auto pressedColorAdjustment = isLightAccentColor ? -0.1f : 0.1f;
+        auto IsBrightColor = ColorHelper::IsBrightColor(color);
+        auto isLightAccentColor = ColorHelper::IsBrightColor(accentColor);
+        winrt::Windows::UI::Color pressedColor{};
+        winrt::Windows::UI::Color hoverColor{};
+        winrt::Windows::UI::Color foregroundColor{};
+        const auto hoverColorAdjustment = 5.f;
+        const auto pressedColorAdjustment = 7.f;
 
-        const auto foregroundColor = IsBrightColor ? Colors::Black() : Colors::White();
-        const auto hoverColor = til::color{ ColorFix::AdjustLightness(accentColor, hoverColorAdjustment) };
-        const auto pressedColor = til::color{ ColorFix::AdjustLightness(accentColor, pressedColorAdjustment) };
+        if (IsBrightColor)
+        {
+            foregroundColor = winrt::Windows::UI::Colors::Black();
+        }
+        else
+        {
+            foregroundColor = winrt::Windows::UI::Colors::White();
+        }
+
+        if (isLightAccentColor)
+        {
+            hoverColor = ColorHelper::Darken(accentColor, hoverColorAdjustment);
+            pressedColor = ColorHelper::Darken(accentColor, pressedColorAdjustment);
+        }
+        else
+        {
+            hoverColor = ColorHelper::Lighten(accentColor, hoverColorAdjustment);
+            pressedColor = ColorHelper::Lighten(accentColor, pressedColorAdjustment);
+        }
 
         Media::SolidColorBrush backgroundBrush{ accentColor };
         Media::SolidColorBrush backgroundHoverBrush{ hoverColor };
@@ -3931,7 +3855,7 @@ namespace winrt::TerminalApp::implementation
         _newTabButton.Background(backgroundBrush);
         _newTabButton.Foreground(foregroundBrush);
 
-        // This is just like what we do in Tab::_RefreshVisualState. We need
+        // This is just like what we do in TabBase::_RefreshVisualState. We need
         // to manually toggle the visual state, so the setters in the visual
         // state group will re-apply, and set our currently selected colors in
         // the resources.
@@ -4182,18 +4106,25 @@ namespace winrt::TerminalApp::implementation
     }
 
     // Method Description:
-    // - Returns a com_ptr to the implementation type of the given tab if it's a Tab.
+    // - Returns a com_ptr to the implementation type of the given tab if it's a TerminalTab.
     //   If the tab is not a TerminalTab, returns nullptr.
     // Arguments:
     // - tab: the projected type of a Tab
     // Return Value:
     // - If the tab is a TerminalTab, a com_ptr to the implementation type.
     //   If the tab is not a TerminalTab, nullptr
-    winrt::com_ptr<Tab> TerminalPage::_GetTabImpl(const TerminalApp::Tab& tab)
+    winrt::com_ptr<TerminalTab> TerminalPage::_GetTerminalTabImpl(const TerminalApp::TabBase& tab)
     {
-        winrt::com_ptr<Tab> tabImpl;
-        tabImpl.copy_from(winrt::get_self<Tab>(tab));
-        return tabImpl;
+        if (auto terminalTab = tab.try_as<TerminalApp::TerminalTab>())
+        {
+            winrt::com_ptr<TerminalTab> tabImpl;
+            tabImpl.copy_from(winrt::get_self<TerminalTab>(terminalTab));
+            return tabImpl;
+        }
+        else
+        {
+            return nullptr;
+        }
     }
 
     // Method Description:
@@ -4673,17 +4604,27 @@ namespace winrt::TerminalApp::implementation
         }
 
         const auto theme = _settings.GlobalSettings().CurrentTheme();
-        auto requestedTheme{ theme.RequestedTheme() };
+        const auto requestedTheme{ theme.RequestedTheme() };
+        Media::Brush terminalBrush{ nullptr };
+        if (const auto tab{ _GetFocusedTabImpl() })
+        {
+            if (const auto& pane{ tab->GetActivePane() })
+            {
+                if (const auto& lastContent{ pane->GetLastFocusedContent() })
+                {
+                    terminalBrush = lastContent.BackgroundBrush();
+                }
+            }
+        }
 
         {
-            _updatePaneResources(requestedTheme);
-
+            _updatePaneResources(requestedTheme, theme.Pane(), terminalBrush);
             for (const auto& tab : _tabs)
             {
-                if (auto tabImpl{ _GetTabImpl(tab) })
+                if (auto terminalTab{ _GetTerminalTabImpl(tab) })
                 {
                     // The root pane will propagate the theme change to all its children.
-                    if (const auto& rootPane{ tabImpl->GetRootPane() })
+                    if (const auto& rootPane{ terminalTab->GetRootPane() })
                     {
                         rootPane->UpdateResources(_paneResources);
                     }
@@ -4698,18 +4639,6 @@ namespace winrt::TerminalApp::implementation
         const auto backgroundSolidBrush = ThemeLookup(res, requestedTheme, tabViewBackgroundKey).as<Media::SolidColorBrush>();
 
         til::color bgColor = backgroundSolidBrush.Color();
-
-        Media::Brush terminalBrush{ nullptr };
-        if (const auto tab{ _GetFocusedTabImpl() })
-        {
-            if (const auto& pane{ tab->GetActivePane() })
-            {
-                if (const auto& lastContent{ pane->GetLastFocusedContent() })
-                {
-                    terminalBrush = lastContent.BackgroundBrush();
-                }
-            }
-        }
 
         if (_settings.GlobalSettings().UseAcrylicInTabRow())
         {
@@ -4744,7 +4673,7 @@ namespace winrt::TerminalApp::implementation
         }
 
         // Second: Update the colors of our individual TabViewItems. This
-        // applies tab.background to the tabs via Tab::ThemeColor.
+        // applies tab.background to the tabs via TerminalTab::ThemeColor.
         //
         // Do this second, so that we already know the bgColor of the titlebar.
         {
@@ -4752,8 +4681,8 @@ namespace winrt::TerminalApp::implementation
             const auto tabUnfocusedBackground = theme.Tab() ? theme.Tab().UnfocusedBackground() : nullptr;
             for (const auto& tab : _tabs)
             {
-                winrt::com_ptr<Tab> tabImpl;
-                tabImpl.copy_from(winrt::get_self<Tab>(tab));
+                winrt::com_ptr<TabBase> tabImpl;
+                tabImpl.copy_from(winrt::get_self<TabBase>(tab));
                 tabImpl->ThemeColor(tabBackground, tabUnfocusedBackground, bgColor);
             }
         }
@@ -4780,6 +4709,56 @@ namespace winrt::TerminalApp::implementation
         }
     }
 
+    Color TerminalPage::_colorFromKey(const ResourceDictionary& resourceDictionary, const ElementTheme& requestedTheme, const IInspectable& colorKey)
+    {
+        const auto defaultColor = Colors::Black();
+        if (!resourceDictionary.HasKey(colorKey))
+        {
+            return defaultColor;
+        }
+        return winrt::unbox_value_or<Color>(
+            ThemeLookup(resourceDictionary, requestedTheme, colorKey),
+            defaultColor);
+    }
+
+    Color TerminalPage::_parseThemeColorToColor(
+        const ThemeColor& colorToCopy,
+        const ResourceDictionary& resourceDictionary,
+        const ElementTheme& requestedTheme,
+        const IInspectable& accentKey,
+        const Media::Brush& backgroundBrush)
+    {
+        switch (colorToCopy.ColorType())
+        {
+        case ThemeColorType::Accent:
+        {
+            return _colorFromKey(resourceDictionary, requestedTheme, accentKey);
+        }
+        case ThemeColorType::Color:
+            const auto rawColor = colorToCopy.Color();
+            return Color{
+                rawColor.A,
+                rawColor.R,
+                rawColor.G,
+                rawColor.B
+            };
+        case ThemeColorType::TerminalBackground:
+        {
+            const auto themeBrush{ colorToCopy.Evaluate(resourceDictionary, backgroundBrush, false) };
+            auto terminalBg = ThemeColor::ColorFromBrush(themeBrush);
+            return Color{
+                terminalBg.A,
+                terminalBg.R,
+                terminalBg.G,
+                terminalBg.B
+            };
+        }
+        default:
+            assert(false && "unknown type for color type in theme color"); // should never be reached
+            return winrt::Windows::UI::Color{};
+        }
+    }
+
     // Function Description:
     // - Attempts to load some XAML resources that Panes will need. This includes:
     //   * The Color they'll use for active Panes's borders - SystemAccentColor
@@ -4787,60 +4766,32 @@ namespace winrt::TerminalApp::implementation
     //     color of the titlebar)
     // Arguments:
     // - requestedTheme: this should be the currently active Theme for the app
+    // - activeBorderColor: the pane's border color for the application when it is active
+    // - inactiveBorderColor: the pane's border color for the application when it is inactive
+    // - broadcastBorderColor: the pane's border color for the application when it is broadcast
     // Return Value:
     // - <none>
-    void TerminalPage::_updatePaneResources(const winrt::Windows::UI::Xaml::ElementTheme& requestedTheme)
+    void TerminalPage::_updatePaneResources(const ElementTheme& requestedTheme, const PaneTheme& paneTheme, const Media::Brush& backgroundBrush)
     {
+        const auto paneActiveBorderColor = paneTheme ? paneTheme.ActiveBorderColor() : nullptr;
+        const auto paneInactiveBorderColor = paneTheme ? paneTheme.InactiveBorderColor() : nullptr;
+        const auto broadcastBorderColor = paneTheme ? paneTheme.BroadcastBorderColor() : nullptr;
         const auto res = Application::Current().Resources();
-        const auto accentColorKey = winrt::box_value(L"SystemAccentColor");
-        if (res.HasKey(accentColorKey))
-        {
-            const auto colorFromResources = ThemeLookup(res, requestedTheme, accentColorKey);
-            // If SystemAccentColor is _not_ a Color for some reason, use
-            // Transparent as the color, so we don't do this process again on
-            // the next pane (by leaving s_focusedBorderBrush nullptr)
-            auto actualColor = winrt::unbox_value_or<Color>(colorFromResources, Colors::Black());
-            _paneResources.focusedBorderBrush = SolidColorBrush(actualColor);
-        }
-        else
-        {
-            // DON'T use Transparent here - if it's "Transparent", then it won't
-            // be able to hittest for clicks, and then clicking on the border
-            // will eat focus.
-            _paneResources.focusedBorderBrush = SolidColorBrush{ Colors::Black() };
-        }
-
-        const auto unfocusedBorderBrushKey = winrt::box_value(L"UnfocusedBorderBrush");
-        if (res.HasKey(unfocusedBorderBrushKey))
-        {
-            // MAKE SURE TO USE ThemeLookup, so that we get the correct resource for
-            // the requestedTheme, not just the value from the resources (which
-            // might not respect the settings' requested theme)
-            auto obj = ThemeLookup(res, requestedTheme, unfocusedBorderBrushKey);
-            _paneResources.unfocusedBorderBrush = obj.try_as<winrt::Windows::UI::Xaml::Media::SolidColorBrush>();
-        }
-        else
-        {
-            // DON'T use Transparent here - if it's "Transparent", then it won't
-            // be able to hittest for clicks, and then clicking on the border
-            // will eat focus.
-            _paneResources.unfocusedBorderBrush = SolidColorBrush{ Colors::Black() };
-        }
-
-        const auto broadcastColorKey = winrt::box_value(L"BroadcastPaneBorderColor");
-        if (res.HasKey(broadcastColorKey))
-        {
-            // MAKE SURE TO USE ThemeLookup
-            auto obj = ThemeLookup(res, requestedTheme, broadcastColorKey);
-            _paneResources.broadcastBorderBrush = obj.try_as<winrt::Windows::UI::Xaml::Media::SolidColorBrush>();
-        }
-        else
-        {
-            // DON'T use Transparent here - if it's "Transparent", then it won't
-            // be able to hittest for clicks, and then clicking on the border
-            // will eat focus.
-            _paneResources.broadcastBorderBrush = SolidColorBrush{ Colors::Black() };
-        }
+        const IInspectable accentKey = winrt::box_value(L"SystemAccentColor");
+        const auto parseRelevantColorForKeyAndTheme = [this, res, requestedTheme, backgroundBrush, accentKey](const winrt::param::hstring& keyString, ThemeColor paneTheme) {
+            const IInspectable key = winrt::box_value(keyString);
+            return paneTheme ? _parseThemeColorToColor(paneTheme, res, requestedTheme, accentKey, backgroundBrush) : _colorFromKey(res, requestedTheme, key);
+        };
+        const auto activeBrushColor = parseRelevantColorForKeyAndTheme(L"SystemAccentColor", paneActiveBorderColor);
+        const auto inactiveBrushColor = parseRelevantColorForKeyAndTheme(L"UnfocusedBorderBrush", paneInactiveBorderColor);
+        const auto broadcastBrushColor = parseRelevantColorForKeyAndTheme(L"BroadcastPaneBorderColor", broadcastBorderColor);
+        // For the following brushes:
+        // DON'T use Transparent here - if it's "Transparent", then it won't
+        // be able to hittest for clicks, and then clicking on the border
+        // will eat focus.
+        _paneResources.focusedBorderBrush = SolidColorBrush(activeBrushColor);
+        _paneResources.unfocusedBorderBrush = SolidColorBrush(inactiveBrushColor);
+        _paneResources.broadcastBorderBrush = SolidColorBrush(broadcastBrushColor);
     }
 
     void TerminalPage::WindowActivated(const bool activated)
@@ -4869,6 +4820,8 @@ namespace winrt::TerminalApp::implementation
     safe_void_coroutine TerminalPage::_ControlCompletionsChangedHandler(const IInspectable sender,
                                                                         const CompletionsChangedEventArgs args)
     {
+        // This will come in on a background (not-UI, not output) thread.
+
         // This won't even get hit if the velocity flag is disabled - we gate
         // registering for the event based off of
         // Feature_ShellCompletions::IsEnabled back in _RegisterTerminalEvents
@@ -5220,8 +5173,8 @@ namespace winrt::TerminalApp::implementation
         // Get the tab impl from this event.
         const auto eventTab = e.Tab();
         const auto tabBase = _GetTabByTabViewItem(eventTab);
-        winrt::com_ptr<Tab> tabImpl;
-        tabImpl.copy_from(winrt::get_self<Tab>(tabBase));
+        winrt::com_ptr<TabBase> tabImpl;
+        tabImpl.copy_from(winrt::get_self<TabBase>(tabBase));
         if (tabImpl)
         {
             // First: stash the tab we started dragging.
@@ -5432,14 +5385,6 @@ namespace winrt::TerminalApp::implementation
         runAsAdminItem.Click([profileIndex, weakThis{ get_weak() }](auto&&, auto&&) {
             if (auto page{ weakThis.get() })
             {
-                TraceLoggingWrite(
-                    g_hTerminalAppProvider,
-                    "NewTabMenuItemElevateSubmenuItemClicked",
-                    TraceLoggingDescription("Event emitted when the elevate submenu item from the new tab menu is invoked"),
-                    TraceLoggingValue(page->NumberOfTabs(), "TabCount", "The count of tabs currently opened in this window"),
-                    TraceLoggingKeyword(MICROSOFT_KEYWORD_MEASURES),
-                    TelemetryPrivacyDataTag(PDT_ProductAndServiceUsage));
-
                 NewTerminalArgs args{ profileIndex };
                 args.Elevate(true);
                 page->_OpenNewTerminalViaDropdown(args);

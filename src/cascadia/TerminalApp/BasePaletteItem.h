@@ -14,14 +14,14 @@ namespace winrt::TerminalApp::implementation
         Windows::UI::Xaml::Controls::IconElement ResolvedIcon()
         {
             const auto icon{ static_cast<T*>(this)->Icon() };
-            if (!icon.empty())
+            if (!_resolvedIcon && !icon.empty())
             {
                 const auto resolvedIcon{ Microsoft::Terminal::UI::IconPathConverter::IconWUX(icon) };
                 resolvedIcon.Width(16);
                 resolvedIcon.Height(16);
-                return resolvedIcon;
+                _resolvedIcon = resolvedIcon;
             }
-            return nullptr;
+            return _resolvedIcon;
         }
 
         til::property_changed_event PropertyChanged;
@@ -34,7 +34,11 @@ namespace winrt::TerminalApp::implementation
 
         void InvalidateResolvedIcon()
         {
+            _resolvedIcon = nullptr;
             BaseRaisePropertyChanged(L"ResolvedIcon");
         }
+
+    private:
+        Windows::UI::Xaml::Controls::IconElement _resolvedIcon{ nullptr };
     };
 }

@@ -59,9 +59,6 @@
 
 #include "TerminalSettingsSerializationHelpers.h"
 
-#include <LibraryResources.h>
-#include <ScopedResourceLoader.h>
-
 #include "ActionArgsMagic.h"
 
 #define ACTION_ARG(type, name, ...)                                         \
@@ -339,8 +336,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
             copy->_Type = _Type;
             return *copy;
         }
-        winrt::hstring GenerateName() const { return GenerateName(GetLibraryResourceLoader().ResourceContext()); }
-        winrt::hstring GenerateName(const winrt::Windows::ApplicationModel::Resources::Core::ResourceContext&) const
+        winrt::hstring GenerateName() const
         {
             return winrt::hstring{ L"type: " } + Type();
         }
@@ -397,8 +393,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         static constexpr std::string_view ContentKey{ "__content" };
 
     public:
-        hstring GenerateName() const { return GenerateName(GetLibraryResourceLoader().ResourceContext()); }
-        hstring GenerateName(const winrt::Windows::ApplicationModel::Resources::Core::ResourceContext&) const;
+        hstring GenerateName() const;
         hstring ToCommandline() const;
 
         bool Equals(const Model::INewContentArgs& other)
@@ -597,8 +592,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         WINRT_PROPERTY(Model::INewContentArgs, ContentArgs, nullptr);
 
     public:
-        hstring GenerateName() const { return GenerateName(GetLibraryResourceLoader().ResourceContext()); }
-        hstring GenerateName(const winrt::Windows::ApplicationModel::Resources::Core::ResourceContext&) const;
+        hstring GenerateName() const;
 
         bool Equals(const IActionArgs& other)
         {
@@ -668,8 +662,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         static constexpr std::string_view SplitSizeKey{ "size" };
 
     public:
-        hstring GenerateName() const { return GenerateName(GetLibraryResourceLoader().ResourceContext()); }
-        hstring GenerateName(const winrt::Windows::ApplicationModel::Resources::Core::ResourceContext&) const;
+        hstring GenerateName() const;
 
         bool Equals(const IActionArgs& other)
         {
@@ -741,8 +734,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         WINRT_PROPERTY(Model::INewContentArgs, ContentArgs, nullptr);
 
     public:
-        hstring GenerateName() const { return GenerateName(GetLibraryResourceLoader().ResourceContext()); }
-        hstring GenerateName(const winrt::Windows::ApplicationModel::Resources::Core::ResourceContext&) const;
+        hstring GenerateName() const;
 
         bool Equals(const IActionArgs& other)
         {
@@ -879,8 +871,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         static constexpr std::string_view ActionsKey{ "actions" };
 
     public:
-        hstring GenerateName() const { return GenerateName(GetLibraryResourceLoader().ResourceContext()); }
-        hstring GenerateName(const winrt::Windows::ApplicationModel::Resources::Core::ResourceContext&) const;
+        hstring GenerateName() const;
 
         bool Equals(const IActionArgs& other)
         {
@@ -972,11 +963,4 @@ namespace winrt::Microsoft::Terminal::Settings::Model::factory_implementation
     BASIC_FACTORY(SuggestionsArgs);
     BASIC_FACTORY(SelectCommandArgs);
     BASIC_FACTORY(SelectOutputArgs);
-}
-
-class ScopedResourceLoader;
-
-namespace winrt::Microsoft::Terminal::Settings::Model::implementation
-{
-    const ScopedResourceLoader& EnglishOnlyResourceLoader() noexcept;
 }

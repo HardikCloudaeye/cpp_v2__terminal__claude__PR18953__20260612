@@ -7,7 +7,6 @@
 
 #include <LibraryResources.h>
 #include <til/replace.h>
-#include <ScopedResourceLoader.h>
 
 #include "KeyChordSerialization.h"
 
@@ -24,61 +23,6 @@ namespace winrt
 static constexpr std::string_view ProfileNameToken{ "${profile.name}" };
 static constexpr std::string_view ProfileIconToken{ "${profile.icon}" };
 static constexpr std::string_view SchemeNameToken{ "${scheme.name}" };
-
-template<>
-struct Microsoft::Terminal::Settings::Model::JsonUtils::ConversionTrait<winrt::Microsoft::Terminal::Settings::Model::implementation::Command::CommandNameOrResource>
-{
-    winrt::Microsoft::Terminal::Settings::Model::implementation::Command::CommandNameOrResource FromJson(const Json::Value& json)
-    {
-        if (json.isObject())
-        {
-            if (const auto resourceKey{ JsonUtils::GetValueForKey<std::optional<std::wstring>>(json, "key") })
-            {
-                if (HasLibraryResourceWithName(*resourceKey))
-                {
-                    return { .resource = *resourceKey };
-                }
-            }
-        }
-        else if (json.isString())
-        {
-            return { .name = JsonUtils::GetValue<std::wstring>(json) };
-        }
-        return {};
-    }
-
-    bool CanConvert(const Json::Value& json)
-    {
-        if (json.isObject())
-        {
-            if (const auto resourceKey{ JsonUtils::GetValueForKey<std::optional<std::wstring>>(json, "key") })
-            {
-                return HasLibraryResourceWithName(*resourceKey);
-            }
-        }
-        return json.isString() || json.isNull();
-    }
-
-    Json::Value ToJson(const winrt::Microsoft::Terminal::Settings::Model::implementation::Command::CommandNameOrResource& val)
-    {
-        if (!val.resource.empty())
-        {
-            Json::Value json{ Json::objectValue };
-            SetValueForKey(json, "key", val.resource);
-            return json;
-        }
-        else if (!val.name.empty())
-        {
-            return til::u16u8(val.name);
-        }
-        return Json::Value::nullSingleton();
-    }
-
-    std::string TypeDescription() const
-    {
-        return "string or valid resource";
-    }
-};
 
 namespace winrt::Microsoft::Terminal::Settings::Model::implementation
 {
@@ -149,14 +93,8 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
     {
         if (_name.has_value())
         {
-            if (!_name->resource.empty())
-            {
-                // Resource key overrides name
-                return GetLibraryResourceString(_name->resource);
-            }
-
             // name was explicitly set, return that value.
-            return hstring{ _name->name };
+            return hstring{ _name.value() };
         }
         else if (_ActionAndArgs)
         {
@@ -168,28 +106,6 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
             // we have no name
             return {};
         }
-    }
-
-    hstring Command::LanguageNeutralName() const noexcept
-    {
-        if (_name.has_value())
-        {
-            // User-specified names **only matter** if they are resource keys (and therefore have a language-neutral version)
-            if (!_name->resource.empty())
-            {
-                // Resource key overrides name
-                return EnglishOnlyResourceLoader().GetLocalizedString(_name->resource);
-            }
-            // ...if there was no resource, then, return nothing.
-        }
-        else if (_ActionAndArgs)
-        {
-            // generate a name from our action
-            return get_self<implementation::ActionAndArgs>(_ActionAndArgs)->GenerateName(EnglishOnlyResourceLoader().ResourceContext());
-        }
-
-        // we have no neutral name
-        return {};
     }
 
     hstring Command::ID() const noexcept
@@ -217,9 +133,9 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
 
     void Command::Name(const hstring& value)
     {
-        if (!_name.has_value() || _name->name != value)
+        if (!_name.has_value() || _name.value() != value)
         {
-            _name = CommandNameOrResource{ .name = std::wstring{ value } };
+            _name = value;
         }
     }
 
@@ -238,6 +154,45 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         {
             _iconPath = val;
         }
+    }
+
+    // Function Description:
+    // - attempt to get the name of this command from the provided json object.
+    //   * If the "name" property is a string, return that value.
+    //   * If the "name" property is an object, attempt to lookup the string
+    //     resource specified by the "key" property, to support localizable
+    //     command names.
+    // Arguments:
+    // - json: The Json::Value representing the command object we should get the name for.
+    // Return Value:
+    // - the empty string if we couldn't find a name; otherwise, the command's name.
+    static std::optional<std::wstring> _nameFromJson(const Json::Value& json)
+    {
+        if (const auto name{ json[JsonKey(NameKey)] })
+        {
+            if (name.isObject())
+            {
+                if (const auto resourceKey{ JsonUtils::GetValueForKey<std::optional<std::wstring>>(name, "key") })
+                {
+                    if (HasLibraryResourceWithName(*resourceKey))
+                    {
+                        return std::wstring{ GetLibraryResourceString(*resourceKey) };
+                    }
+                }
+            }
+            else if (name.isString())
+            {
+                return JsonUtils::GetValue<std::wstring>(name);
+            }
+        }
+        else if (json.isMember(JsonKey(NameKey)))
+        {
+            // { "name": null, "command": "copy" } will land in this case, which
+            // should also be used for unbinding.
+            return std::wstring{};
+        }
+
+        return std::nullopt;
     }
 
     // Method Description:
@@ -321,7 +276,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         // currently have. It'll probably generate something like "New tab,
         // profile: ${profile.name}". This string will only be temporarily
         // used internally, so there's no problem.
-        JsonUtils::GetValueForKey(json, NameKey, result->_name);
+        result->_name = _nameFromJson(json);
 
         // Stash the original json value in this object. If the command is
         // iterable, we'll need to re-parse it later, once we know what all the
@@ -348,7 +303,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         JsonUtils::GetValueForKey(json, IDKey, result->_ID);
         JsonUtils::GetValueForKey(json, DescriptionKey, result->_Description);
         JsonUtils::GetValueForKey(json, IconKey, result->_iconPath);
-        JsonUtils::GetValueForKey(json, NameKey, result->_name);
+        result->_name = _nameFromJson(json);
 
         const auto action{ ShortcutAction::SendInput };
         IActionArgs args{ nullptr };
@@ -386,12 +341,12 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
                     if (result->ActionAndArgs().Action() == ShortcutAction::Invalid && !result->HasNestedCommands())
                     {
                         // If there wasn't a parsed command, then try to get the
-                        // name that *was* parsed. If that name currently
+                        // name from the json blob. If that name currently
                         // exists in our list of commands, we should remove it.
-                        const auto name = result->Name();
-                        if (!name.empty())
+                        const auto name = _nameFromJson(value);
+                        if (name.has_value() && !name->empty())
                         {
-                            commands.Remove(name);
+                            commands.Remove(*name);
                         }
                     }
                     else
@@ -657,9 +612,9 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         std::vector<Model::Command> result;
 
         const auto parseElement = [&](const auto& element) {
-            std::wstring completionText;
-            std::wstring listText;
-            std::wstring tooltipText;
+            winrt::hstring completionText;
+            winrt::hstring listText;
+            winrt::hstring tooltipText;
             JsonUtils::GetValueForKey(element, "CompletionText", completionText);
             JsonUtils::GetValueForKey(element, "ListItemText", listText);
             JsonUtils::GetValueForKey(element, "ToolTip", tooltipText);
@@ -668,12 +623,12 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
                 winrt::hstring{ fmt::format(FMT_COMPILE(L"{:\x7f^{}}{}"),
                                             L"",
                                             replaceLength,
-                                            completionText) });
+                                            static_cast<std::wstring_view>(completionText)) });
 
             Model::ActionAndArgs actionAndArgs{ ShortcutAction::SendInput, *args };
 
             auto c = winrt::make_self<Command>();
-            c->_name = CommandNameOrResource{ .name = listText };
+            c->_name = listText;
             c->_Description = tooltipText;
             c->_ActionAndArgs = actionAndArgs;
             // Try to assign a sensible icon based on the result type. These are
@@ -778,7 +733,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
 
             auto command = winrt::make_self<Command>();
             command->_ActionAndArgs = actionAndArgs;
-            command->_name = CommandNameOrResource{ .name = std::wstring{ line } };
+            command->_name = winrt::hstring{ line };
             command->_iconPath = iconPath;
             result.push_back(*command);
             foundCommands[line] = true;

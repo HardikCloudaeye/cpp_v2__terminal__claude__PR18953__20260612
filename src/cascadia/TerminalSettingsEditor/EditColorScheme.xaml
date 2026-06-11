@@ -84,18 +84,16 @@
     </Page.Resources>
 
     <StackPanel Style="{StaticResource SettingsStackStyle}">
-        <Border MaxWidth="{StaticResource StandardControlMaxWidth}"
-                CornerRadius="{StaticResource ControlCornerRadius}">
+        <Border MaxWidth="{StaticResource StandardControlMaxWidth}">
             <!--  Preview of the selected scheme  -->
-            <Grid Width="348"
+            <Grid Width="350"
+                  Height="160"
                   MaxWidth="{StaticResource StandardControlMaxWidth}"
-                  Margin="0,12"
-                  Padding="8"
+                  Margin="4"
                   HorizontalAlignment="Left"
                   Background="{x:Bind mtu:Converters.ColorToBrush(ViewModel.BackgroundColor.Color), Mode=OneWay}"
-                  BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}"
-                  BorderThickness="1"
-                  CornerRadius="{StaticResource ControlCornerRadius}">
+                  BorderBrush="{ThemeResource SystemControlForegroundBaseMediumLowBrush}"
+                  BorderThickness="1">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -470,7 +468,8 @@
             </StackPanel>
         </local:SettingContainer>
 
-        <Grid Margin="2,6,0,0"
+        <Grid MaxWidth="1000"
+              Margin="2,6,0,0"
               ColumnSpacing="4"
               Visibility="{x:Bind ViewModel.IsEditable, Mode=OneWay}">
             <Grid.ColumnDefinitions>
