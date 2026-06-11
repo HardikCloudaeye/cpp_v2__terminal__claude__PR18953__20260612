@@ -17,41 +17,11 @@ namespace winrt::TerminalApp::implementation
         ActionPaletteItem(const Microsoft::Terminal::Settings::Model::Command& command, const winrt::hstring keyChordText) :
             _Command{ command }, _name{ command.Name() }, _keyChordText{ keyChordText }
         {
-            static bool shouldShowSubtitles = [] {
-                try
-                {
-                    const auto context{ winrt::Windows::ApplicationModel::Resources::Core::ResourceContext::GetForViewIndependentUse() };
-                    const auto qualifiers{ context.QualifierValues() };
-                    if (const auto language{ qualifiers.TryLookup(L"language") })
-                    {
-                        return !til::starts_with_insensitive_ascii(*language, L"en-");
-                    }
-                }
-                catch (...)
-                {
-                    LOG_CAUGHT_EXCEPTION();
-                }
-                return false;
-            }();
-
-            if (shouldShowSubtitles)
-            {
-                const auto subtitle = _Command.LanguageNeutralName();
-                if (subtitle != _name)
-                {
-                    _subtitle = std::move(subtitle);
-                }
-            }
         }
 
         winrt::hstring Name()
         {
             return _name;
-        }
-
-        winrt::hstring Subtitle()
-        {
-            return _subtitle;
         }
 
         winrt::hstring KeyChordText()
@@ -69,7 +39,6 @@ namespace winrt::TerminalApp::implementation
     private:
         Windows::UI::Xaml::Data::INotifyPropertyChanged::PropertyChanged_revoker _commandChangedRevoker;
         winrt::hstring _name;
-        winrt::hstring _subtitle;
         winrt::hstring _keyChordText;
     };
 
@@ -83,11 +52,6 @@ namespace winrt::TerminalApp::implementation
         winrt::hstring Name()
         {
             return _CommandLine;
-        }
-
-        winrt::hstring Subtitle()
-        {
-            return {};
         }
 
         winrt::hstring KeyChordText()
@@ -107,9 +71,9 @@ namespace winrt::TerminalApp::implementation
         public TabPaletteItemT<TabPaletteItem>,
         BasePaletteItem<TabPaletteItem, winrt::TerminalApp::PaletteItemType::Tab>
     {
-        TabPaletteItem(const winrt::TerminalApp::Tab& tab);
+        TabPaletteItem(const winrt::TerminalApp::TabBase& tab);
 
-        winrt::TerminalApp::Tab Tab() const noexcept
+        winrt::TerminalApp::TabBase Tab() const noexcept
         {
             return _tab.get();
         }
@@ -120,11 +84,6 @@ namespace winrt::TerminalApp::implementation
             {
                 return tab.Title();
             }
-            return {};
-        }
-
-        winrt::hstring Subtitle()
-        {
             return {};
         }
 
@@ -146,13 +105,16 @@ namespace winrt::TerminalApp::implementation
         {
             if (auto tab = _tab.get())
             {
-                return tab.TabStatus();
+                if (auto terminalTab = tab.try_as<winrt::TerminalApp::TerminalTab>())
+                {
+                    return terminalTab.TabStatus();
+                }
             }
             return { nullptr };
         }
 
     private:
-        winrt::weak_ref<winrt::TerminalApp::Tab> _tab;
+        winrt::weak_ref<winrt::TerminalApp::TabBase> _tab;
         Windows::UI::Xaml::Data::INotifyPropertyChanged::PropertyChanged_revoker _tabChangedRevoker;
         Windows::UI::Xaml::Data::INotifyPropertyChanged::PropertyChanged_revoker _tabStatusChangedRevoker;
     };

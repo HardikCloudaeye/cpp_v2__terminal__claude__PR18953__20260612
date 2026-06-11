@@ -499,14 +499,9 @@ static bool _validateSingleMediaResource(std::wstring_view resource)
             return false;
         }
 
-        if constexpr (Feature_DisableWebSourceIcons::IsEnabled())
-        {
-            const auto scheme{ resourceUri.SchemeName() };
-            // Only file: URIs and ms-* URIs are permissible. http, https, ftp, gopher, etc. are not.
-            return til::equals_insensitive_ascii(scheme, L"file") || til::starts_with_insensitive_ascii(scheme, L"ms-");
-        }
-
-        return true;
+        const auto scheme{ resourceUri.SchemeName() };
+        // Only file: URIs and ms-* URIs are permissible. http, https, ftp, gopher, etc. are not.
+        return til::equals_insensitive_ascii(scheme, L"file") || til::starts_with_insensitive_ascii(scheme, L"ms-");
     }
     catch (...)
     {

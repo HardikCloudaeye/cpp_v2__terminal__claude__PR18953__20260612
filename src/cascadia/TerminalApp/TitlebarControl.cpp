@@ -7,7 +7,8 @@
 #include "pch.h"
 
 #include "TitlebarControl.h"
-#include "../../types/inc/ColorFix.hpp"
+
+#include "ColorHelper.h"
 
 #include "TitlebarControl.g.cpp"
 
@@ -188,8 +189,7 @@ namespace winrt::TerminalApp::implementation
             return;
         }
 
-        constexpr auto lightnessThreshold = 0.6f;
-        const auto isBrightColor = ColorFix::GetLightness(c) >= lightnessThreshold;
+        const auto isBrightColor = ColorHelper::IsBrightColor(c);
         MinMaxCloseControl().RequestedTheme(isBrightColor ? winrt::Windows::UI::Xaml::ElementTheme::Light :
                                                             winrt::Windows::UI::Xaml::ElementTheme::Dark);
     }

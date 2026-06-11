@@ -515,11 +515,11 @@ namespace winrt::Microsoft::Terminal::Control::implementation
         const auto ctrlPressed = modifiers.IsCtrlPressed();
         const auto shiftPressed = modifiers.IsShiftPressed();
 
-        if (ctrlPressed && shiftPressed && _core->Settings().ScrollToChangeOpacity())
+        if (ctrlPressed && shiftPressed)
         {
             _mouseTransparencyHandler(delta);
         }
-        else if (ctrlPressed && !shiftPressed && _core->Settings().ScrollToZoom())
+        else if (ctrlPressed)
         {
             _mouseZoomHandler(delta);
         }

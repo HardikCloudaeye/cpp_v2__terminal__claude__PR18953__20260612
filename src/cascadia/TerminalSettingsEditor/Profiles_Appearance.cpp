@@ -66,13 +66,9 @@ namespace winrt::Microsoft::Terminal::Settings::Editor::implementation
     {
         if (!_updatePreviewControl)
         {
-            _updatePreviewControl = std::make_shared<ThrottledFunc<>>(
+            _updatePreviewControl = std::make_shared<ThrottledFuncTrailing<>>(
                 winrt::Windows::System::DispatcherQueue::GetForCurrentThread(),
-                til::throttled_func_options{
-                    .delay = std::chrono::milliseconds{ 100 },
-                    .debounce = true,
-                    .trailing = true,
-                },
+                std::chrono::milliseconds{ 100 },
                 [this]() {
                     const auto settings = _Profile.TermSettings();
                     _previewConnection->DisplayPowerlineGlyphs(_Profile.DefaultAppearance().HasPowerlineCharacters());
